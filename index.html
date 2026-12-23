@@ -138,10 +138,13 @@ let trimOn = load('trim', false);
 // ---------- Google Drive ----------
 const folderId = s => (s.match(/folders\/([\w-]{10,})/) || s.match(/[?&]id=([\w-]{10,})/) || s.trim().match(/^([\w-]{15,})$/) || [])[1];
 
+// Nothing may wait forever: a stalled step ends in a message instead of an endless loading screen.
+const within = (secs, job, msg) => { let t; return Promise.race([job, new Promise((_, no) => t = setTimeout(() => no(Error(msg)), secs * 1000))]).finally(() => clearTimeout(t)); };
+const STALL = 'Google Drive stopped responding. Check your connection and try again.';
 async function call(url, opts) {
   let r;
-  try { r = await fetch(url, opts); }
-  catch (e) { if (e.name === 'AbortError') throw e; throw Error("Couldn't reach Google Drive. Check your connection. If you opened this file from a preview, open it in Safari instead."); }
+  try { r = await within(20, fetch(url, opts), STALL); }
+  catch (e) { if (e.name === 'AbortError' || e.message === STALL) throw e; throw Error("Couldn't reach Google Drive. Check your connection. If you opened this file from a preview, open it in Safari instead."); }
   if (r.ok) return r;
   let msg = '', reason = '';
   try { const j = (await r.json()).error; msg = j.message || ''; reason = JSON.stringify(j); } catch {}
@@ -175,13 +178,13 @@ async function getBytes(file, onProgress, signal) {
   if (file.blob) return file.blob.arrayBuffer();
   const ck = 'https://longstrip.invalid/' + file.id;
   let store = null;
-  try { store = await caches.open('longstrip'); const hit = await store.match(ck); if (hit) return hit.arrayBuffer(); } catch {}
+  try { store = await within(3, caches.open('longstrip'), ''); const hit = await within(3, store.match(ck), ''); if (hit) return await within(10, hit.arrayBuffer(), ''); } catch { store = null; }
   const r = await call(`${API}/${file.id}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(cfg.key)}`, { signal });
   const total = +file.size || 0, parts = []; let got = 0;
   const rd = r.body.getReader();
-  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; if (total) onProgress(Math.min(1, got / total)); }
+  for (;;) { const { done, value } = await within(30, rd.read(), STALL); if (done) break; parts.push(value); got += value.length; if (total) onProgress(Math.min(1, got / total)); }
   const blob = new Blob(parts, { type: 'application/pdf' });
-  if (store) try { await store.put(ck, new Response(blob)); const ks = await store.keys(); for (const k of ks.slice(0, Math.max(0, ks.length - 15))) await store.delete(k); } catch {}
+  if (store) (async () => { try { await store.put(ck, new Response(blob)); const ks = await store.keys(); for (const k of ks.slice(0, Math.max(0, ks.length - 15))) await store.delete(k); } catch {} })();
   return blob.arrayBuffer();
 }
 
@@ -317,7 +320,7 @@ async function openDoc(s, run, onProgress = () => {}) {
   if (!window.pdfjsLib) throw Error("The PDF engine didn't load. Check your connection and reopen the page.");
   const data = await getBytes(s.file, onProgress, run.ac.signal);
   if (R !== run) return;
-  const doc = await pdfjsLib.getDocument({ data, isEvalSupported: false, isOffscreenCanvasSupported: false }).promise;
+  const doc = await within(40, pdfjsLib.getDocument({ data, isEvalSupported: false, isOffscreenCanvasSupported: false }).promise, "This chapter wouldn't open. Try again.");
   if (R !== run) return doc.destroy();
   s.doc = doc;
 }
