@@ -30,7 +30,17 @@ h1{font:400 44px/1.05 "Black Han Sans",-apple-system,sans-serif;margin:0;overflo
 
 /* setup + library */
 .wrap{max-width:560px;margin:0 auto;padding:calc(var(--t) + 28px) calc(var(--r) + 20px) calc(var(--b) + 40px) calc(var(--l) + 20px)}
-#setup form{display:grid;gap:18px;margin:24px 0 14px}
+#setup form{display:grid;gap:16px;margin:28px 0 14px}
+#setup h2{font-size:20px;line-height:1.2;margin:0}
+#setup .err{color:#ffb3bd;margin:18px 0 0}
+#savedBox{margin-top:28px}
+#saved{list-style:none;margin:8px 0 0;padding:0}
+#saved li{display:flex;border-bottom:1px solid var(--line)}
+#saved button{background:none;border:0;min-height:58px;padding:8px 0;text-align:left}
+#saved .open{flex:1;font-weight:600;overflow-wrap:anywhere}
+#saved .edit{color:var(--soft);padding-left:18px}
+#pick+#keyChange{margin-top:12px}
+.pair{display:flex;gap:10px}
 #setup p{color:var(--soft);margin:10px 0 0}
 label{display:grid;gap:6px;font-weight:600}
 input[type=text],input[type=password]{width:100%;min-height:50px;border:1.5px solid var(--line);border-radius:12px;background:var(--panel);padding:0 14px;font-weight:400}
@@ -77,15 +87,27 @@ details a{color:var(--hot)}
 <main id="setup" class="wrap" hidden>
   <h1>Longstrip</h1>
   <p>Reads a Drive folder of PDFs as one continuous strip.</p>
-  <form id="form">
-    <label for="link">Drive folder link
-      <input id="link" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://drive.google.com/drive/folders/…"></label>
+  <p class="err" id="setupErr" role="alert" hidden></p>
+  <section id="savedBox" hidden>
+    <h2>Saved folders</h2>
+    <ul id="saved"></ul>
+  </section>
+  <form id="keyForm">
     <label for="gkey">Google API key
       <input id="gkey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Starts with AIza"></label>
-    <p class="err" id="setupErr" role="alert" hidden></p>
-    <button class="btn" id="go">Open folder</button>
+    <button class="btn quiet" id="keySave">Save key</button>
+  </form>
+  <form id="form">
+    <h2 id="formTitle">Add a folder</h2>
+    <label for="fname">Name
+      <input id="fname" type="text" autocomplete="off" placeholder="Leave blank to use the Drive name"></label>
+    <label for="link">Drive folder link
+      <input id="link" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://drive.google.com/drive/folders/…"></label>
+    <button class="btn" id="go">Save and open</button>
+    <div class="pair" id="editBtns" hidden><button class="btn quiet" id="cancel" type="button">Cancel</button><button class="btn quiet" id="remove" type="button">Remove</button></div>
   </form>
   <button class="btn quiet" id="pick" type="button">Open PDFs from this phone</button>
+  <button class="btn quiet" id="keyChange" type="button" hidden>Change API key</button>
   <input id="files" type="file" accept="application/pdf,.pdf" multiple hidden>
   <details>
     <summary>How to get a key (free, once)</summary>
@@ -95,12 +117,12 @@ details a{color:var(--hot)}
       <li>Under <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Credentials</a>, choose Create credentials, then API key.</li>
       <li>Restrict the key to the Google Drive API, then paste it above.</li>
     </ol>
-    <p>The folder must be shared as "Anyone with the link". The key and link are saved only in this browser.</p>
+    <p>The folder must be shared as "Anyone with the link". Your key and folders are saved only in this browser.</p>
   </details>
 </main>
 
 <main id="library" class="wrap" hidden>
-  <div class="top"><button id="up" type="button">Back</button><button id="change" type="button">Change folder</button></div>
+  <div class="top"><button id="up" type="button">Back</button><button id="change" type="button">Saved folders</button></div>
   <h1 id="title"></h1>
   <button class="btn" id="cont" type="button" hidden></button>
   <p id="libMsg" role="status"></p>
@@ -130,7 +152,11 @@ history.scrollRestoration = 'manual';
 // ---------- saved state ----------
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem('longstrip.' + k)) ?? d; } catch { return d; } };
 const save = (k, v) => { try { localStorage.setItem('longstrip.' + k, JSON.stringify(v)); } catch {} };
-let cfg = load('cfg', null);
+const old = load('cfg', null);      // first version kept one link and the key together
+let key = load('key', old?.key || '');
+let saved = load('folders', old?.id ? [{ id: old.id, link: old.link, name: '' }] : []);   // [{id, link, name}]
+let opened = load('opened', old?.id || '');
+let editing = null;
 let prog = load('prog', {});      // file id -> fraction read
 let last = load('last', {});      // folder id -> last file id
 let trimOn = load('trim', false);
@@ -156,7 +182,7 @@ async function call(url, opts) {
   throw Error(msg || 'Google Drive returned error ' + r.status + '.');
 }
 async function listFolder(id) {
-  const key = encodeURIComponent(cfg.key), all = 'supportsAllDrives=true&key=' + key;
+  const all = 'supportsAllDrives=true&key=' + encodeURIComponent(key);
   const { name } = await (await call(`${API}/${id}?fields=name&${all}`)).json();
   const out = []; let page = '';
   do {
@@ -179,7 +205,7 @@ async function getBytes(file, onProgress, signal) {
   const ck = 'https://longstrip.invalid/' + file.id;
   let store = null;
   try { store = await within(3, caches.open('longstrip'), ''); const hit = await within(3, store.match(ck), ''); if (hit) return await within(10, hit.arrayBuffer(), ''); } catch { store = null; }
-  const r = await call(`${API}/${file.id}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(cfg.key)}`, { signal });
+  const r = await call(`${API}/${file.id}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(key)}`, { signal });
   const total = +file.size || 0, parts = []; let got = 0;
   const rd = r.body.getReader();
   for (;;) { const { done, value } = await within(30, rd.read(), STALL); if (done) break; parts.push(value); got += value.length; if (total) onProgress(Math.min(1, got / total)); }
@@ -223,7 +249,9 @@ async function openFolder(id, parent = null) {
   $('up').style.visibility = parent ? 'visible' : 'hidden';
   if (parent) { history.pushState({ v: 'folder' }, ''); folder = { parent, id, name: '', folders: [], chapters: [] }; }
   const mine = openFolder.n = (openFolder.n || 0) + 1;
-  try { const f = await listFolder(id); if (mine !== openFolder.n) return; folder = { ...f, parent }; drawLibrary(); return true; }
+  try { const f = await listFolder(id); if (mine !== openFolder.n) return; const mark = !parent && saved.find(x => x.id === id);
+    if (mark) { if (!mark.name) { mark.name = f.name; save('folders', saved); } f.name = mark.name; opened = id; save('opened', id); }
+    folder = { ...f, parent }; drawLibrary(); }
   catch (e) {
     if (mine !== openFolder.n) return;
     if (parent) { $('title').textContent = "Couldn't open that folder"; $('libMsg').textContent = e.message; }
@@ -231,18 +259,48 @@ async function openFolder(id, parent = null) {
   }
 }
 function openSetup(err = '') {
-  show('setup'); $('link').value = cfg?.link || ''; $('gkey').value = cfg?.key || '';
-  $('setupErr').textContent = err; $('setupErr').hidden = !err;
+  show('setup'); scrollTo(0, 0); edit(null); $('gkey').value = '';
+  const needKey = !key || /\bkey\b/i.test(err);
+  $('keyForm').hidden = !needKey; $('keyChange').hidden = needKey;
+  fail(err); drawSaved();
 }
-$('form').onsubmit = async e => {
+const fail = m => { $('setupErr').textContent = m; $('setupErr').hidden = !m; if (m) scrollTo(0, 0); };
+function drawSaved() {
+  $('savedBox').hidden = !saved.length;
+  $('saved').replaceChildren(...saved.map(f => {
+    const li = document.createElement('li'), o = document.createElement('button'), e = document.createElement('button'), name = f.name || 'Unnamed folder';
+    o.type = e.type = 'button'; o.className = 'open'; o.textContent = name; e.className = 'edit'; e.textContent = 'Edit'; e.setAttribute('aria-label', 'Edit ' + name);
+    o.onclick = () => { if (takeKey()) openFolder(f.id); }; e.onclick = () => { edit(f); $('fname').focus(); };
+    li.append(o, e); return li;
+  }));
+}
+function edit(f) {
+  editing = f; $('fname').value = f?.name || ''; $('link').value = f?.link || '';
+  $('formTitle').textContent = f ? 'Edit folder' : 'Add a folder'; $('go').textContent = f ? 'Save' : 'Save and open'; $('editBtns').hidden = !f;
+}
+// Stores whatever is in the key box, so a failed load never means pasting it again.
+function takeKey() {
+  const v = $('gkey').value.trim();
+  if (v) { key = v; save('key', v); $('gkey').value = ''; }
+  if (!key) fail('Add your Google API key first.');
+  return !!key;
+}
+$('keyForm').onsubmit = e => { e.preventDefault(); if ($('gkey').value.trim() && takeKey()) openSetup(); else fail('Paste your key first.'); };
+$('keyChange').onclick = () => { $('keyForm').hidden = false; $('keyChange').hidden = true; $('gkey').focus(); };
+$('form').onsubmit = e => {
   e.preventDefault();
-  const link = $('link').value.trim(), key = $('gkey').value.trim(), id = folderId(link);
-  if (!id) return openErr("That doesn't look like a Drive folder link.");
-  if (!key) return openErr('Add an API key, or open PDFs from this phone instead.');
-  cfg = { link, key, id };
-  if (await openFolder(id)) save('cfg', cfg);
+  const link = $('link').value.trim(), name = $('fname').value.trim(), id = folderId(link);
+  if (!id) return fail("That doesn't look like a Drive folder link.");
+  const was = editing, f = { id, link, name };
+  const at = saved.findIndex(x => x === was), same = saved.findIndex(x => x.id === id);
+  if (at >= 0) { saved[at] = f; saved = saved.filter((x, i) => i === at || x.id !== id); }
+  else if (same >= 0) saved[same] = { ...f, name: name || saved[same].name };
+  else saved.push(f);
+  save('folders', saved); edit(null); drawSaved(); fail('');
+  if (takeKey() && !was) openFolder(id);
 };
-const openErr = m => { $('setupErr').textContent = m; $('setupErr').hidden = false; };
+$('cancel').onclick = () => edit(null);
+$('remove').onclick = () => { saved = saved.filter(x => x !== editing); save('folders', saved); edit(null); drawSaved(); };
 $('pick').onclick = () => $('files').click();
 $('files').onchange = e => {
   const items = [...e.target.files].map(b => ({ id: 'local:' + b.name + ':' + b.size, name: b.name, size: b.size, mimeType: 'application/pdf', blob: b }));
@@ -453,7 +511,8 @@ $('trim').onclick = () => { trimOn = !trimOn; save('trim', trimOn); trimText(); 
 function toast(m) { $('toast').textContent = m; $('toast').hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => $('toast').hidden = true, 2600); }
 
 trimText();
-if (cfg?.id && cfg.key) openFolder(cfg.id); else openSetup();
+save('key', key); save('folders', saved); try { localStorage.removeItem('longstrip.cfg'); } catch {}
+if (key && saved.some(f => f.id === opened)) openFolder(opened); else openSetup();
 }
 </script>
 </body>
