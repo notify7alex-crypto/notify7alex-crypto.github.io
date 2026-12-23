@@ -52,6 +52,8 @@ details a{color:var(--hot)}
 .top button{background:none;border:0;min-height:44px;padding:0 10px;color:var(--soft)}
 #cont{margin:20px 0 10px;text-align:left}
 #cont small{display:block;font-weight:500}
+#jump{display:flex;gap:10px;margin:14px 0 0}#jump .btn{width:auto}
+#refresh{margin-top:24px}
 #rows{list-style:none;margin:14px 0 0;padding:0}
 #rows button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;width:100%;min-height:58px;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
 #rows .meta{color:var(--soft);font-size:14px}
@@ -67,11 +69,13 @@ details a{color:var(--hot)}
 .page{position:relative;overflow:hidden;background:#0b090a}
 .page:empty::before{content:"Drawing page…";position:absolute;top:80px;left:0;right:0;text-align:center;color:#8d8088}
 .page canvas{position:absolute;left:0;display:block}
-.wait{min-height:60vh;display:grid;place-content:center;gap:14px;text-align:center;padding:24px;color:var(--soft)}
+.wait{min-height:100vh;display:grid;place-content:center;gap:14px;text-align:center;padding:24px;color:var(--soft)}
 .wait .track{width:180px;height:4px;border-radius:2px;background:#333;overflow:hidden;margin:auto}
 .wait .track i{display:block;height:100%;width:0;background:var(--hot)}
 #end{padding:48px 24px calc(var(--b) + 64px);text-align:center;color:var(--soft)}
-#end .btn{max-width:280px;margin-top:14px}
+#end .btn{max-width:280px;margin-top:18px}
+.pips{display:flex;gap:8px;justify-content:center;margin-top:16px}
+.pips i{width:34px;height:5px;border-radius:3px;background:#3a3036}.pips i.on{background:var(--hot)}
 .panel{position:fixed;left:0;right:0;z-index:5;background:var(--bg);transition:transform .18s ease-out,visibility .18s;visibility:hidden}
 .panel.on{transform:none!important;visibility:visible}
 #head{top:0;transform:translateY(-100%);padding:calc(var(--t) + 4px) 8px 4px;display:flex;align-items:center;gap:6px}
@@ -120,20 +124,22 @@ details a{color:var(--hot)}
     </ol>
     <p>The folder must be shared as "Anyone with the link". Your key and folders are saved only in this browser.</p>
   </details>
-  <p>Version 8</p>
+  <p>Version 9</p>
 </main>
 
 <main id="library" class="wrap" hidden>
   <div class="top"><button id="up" type="button">Back</button><button id="change" type="button">Saved folders</button></div>
   <h1 id="title"></h1>
   <button class="btn" id="cont" type="button" hidden></button>
+  <form id="jump"><input id="chap" type="text" inputmode="decimal" autocomplete="off" placeholder="Chapter number" aria-label="Chapter number"><button class="btn quiet">Go</button></form>
   <p id="libMsg" role="status"></p>
   <ul id="rows"></ul>
+  <button class="btn quiet" id="refresh" type="button" hidden>Refresh chapter list</button>
 </main>
 
 <div id="reader" hidden>
   <div id="strip"></div>
-  <div id="end" hidden><div>That's the last chapter in this folder.</div><button class="btn quiet" id="endBack" type="button">All chapters</button></div>
+  <div id="end" hidden><div id="endMsg"></div><div class="pips" id="pips"><i></i><i></i><i></i></div><button class="btn quiet" id="endGo" type="button"></button></div>
 </div>
 <div class="panel" id="head"><button id="close" type="button">Chapters</button><b id="now"></b><button id="trim" type="button" aria-pressed="false">Trim: off</button></div>
 <div class="panel" id="foot">
@@ -184,7 +190,7 @@ async function call(url, opts) {
   throw Error(msg || 'Google Drive returned error ' + r.status + '.');
 }
 const json = async url => within(20, (await call(url)).json(), STALL);
-async function listFolder(id, step = () => {}) {
+async function listFolder(id, step = () => {}, part = () => {}) {
   const all = 'supportsAllDrives=true&key=' + encodeURIComponent(key);
   step('Asking Google Drive for the folder');
   const { name } = await json(`${API}/${id}?fields=name&${all}`);
@@ -197,11 +203,12 @@ async function listFolder(id, step = () => {}) {
     const j = await json(`${API}?q=${q}&pageSize=1000&includeItemsFromAllDrives=true&fields=nextPageToken,files(id,name,mimeType,size,shortcutDetails)&${all}${page && '&pageToken=' + encodeURIComponent(page)}`);
     const before = found.size; for (const f of j.files || []) found.set(f.id, f);
     empty = found.size === before ? empty + 1 : 0; page = j.nextPageToken || '';
+    if (page && !empty) part({ id, name, ...shape(found) });
   } while (page && !seen.has(page) && empty < 3 && Date.now() - t0 < 45000);
   if (!found.size && page) throw Error('Google Drive answered but never sent the file list for this folder.');
-  const items = [...found.values()].map(f => f.mimeType === SHORTCUT && f.shortcutDetails ? { ...f, id: f.shortcutDetails.targetId, mimeType: f.shortcutDetails.targetMimeType } : f);
-  return { id, name, ...sortItems(items) };
+  return { id, name, whole: !page, ...shape(found) };
 }
+const shape = found => sortItems([...found.values()].map(({ id, name, mimeType, size, shortcutDetails: d }) => mimeType === SHORTCUT && d ? { id: d.targetId, name, size, mimeType: d.targetMimeType } : { id, name, size, mimeType }));
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const sortItems = items => {
   items.sort((a, b) => byName.compare(a.name, b.name));
@@ -230,20 +237,26 @@ const show = id => {
   document.body.classList.toggle('reading', id === 'reader');
   if (id !== 'reader') panels(false);
 };
+// The last chapter read, or the one after it if that one was finished.
+function resumeAt() {
+  const c = folder.chapters, i = c.findIndex(x => x.id === last[folder.id]);
+  return i < 0 ? null : (prog[c[i].id] || 0) > .985 && c[i + 1] || c[i];
+}
 function drawLibrary() {
   const { name, folders, chapters, id, parent } = folder;
   $('title').textContent = name;
   $('up').style.visibility = parent ? 'visible' : 'hidden';
-  $('libMsg').textContent = folders.length + chapters.length ? '' : 'No PDFs found in this folder.';
+  if (!folder.busy) $('libMsg').textContent = !(folders.length + chapters.length) ? 'No PDFs found in this folder.' : folder.whole === false ? "Google didn't send the whole list, so some chapters may be missing." : '';
   const i = chapters.findIndex(c => c.id === last[id]);
   $('cont').hidden = i < 0;
   if (i >= 0) {
-    const fin = (prog[chapters[i].id] || 0) > .985 && chapters[i + 1], c = fin || chapters[i];
+    const c = resumeAt(), fin = c !== chapters[i];
     const s = document.createElement('small'); s.textContent = fin ? 'Up next' : 'Continue';
-    $('cont').replaceChildren(s, label(c)); $('cont').onclick = () => enter(chapters.indexOf(c));
+    $('cont').replaceChildren(s, label(c)); $('cont').onclick = () => enter(c);
   }
   $('rows').replaceChildren(...folders.map(f => row(f.name, 'Folder', () => openFolder(f.id, folder))),
-    ...chapters.map((c, n) => { const p = prog[c.id] || 0; return row(label(c), p > .985 ? 'Read' : c.size ? (c.size / 1048576).toFixed(1) + ' MB' : '', () => enter(n), p); }));
+    ...chapters.map(c => { const p = prog[c.id] || 0; return row(label(c), p > .985 ? 'Read' : c.size ? (c.size / 1048576).toFixed(1) + ' MB' : '', () => enter(c), p); }));
+  $('jump').hidden = chapters.length < 2; $('refresh').hidden = id === 'local' || !!folder.busy;
 }
 function row(text, meta, fn, p = 0) {
   const li = document.createElement('li'), b = document.createElement('button'), t = document.createElement('span'), m = document.createElement('span');
@@ -252,23 +265,40 @@ function row(text, meta, fn, p = 0) {
   else if (p > .01) { const bar = document.createElement('span'), i = document.createElement('i'); bar.className = 'bar'; i.style.width = p * 100 + '%'; bar.append(i); b.append(bar); }
   li.append(b); return li;
 }
-async function openFolder(id, parent = null) {
-  show('library'); scrollTo(0, 0);
-  $('title').textContent = parent ? 'Opening…' : 'Loading…'; $('rows').replaceChildren(); $('cont').hidden = true; $('libMsg').textContent = '';
+// The chapter list is kept on this device, so a folder opens at once after the first time.
+async function openFolder(id, parent = null, fresh = false) {
+  const kept = load('list.' + id, null), mark = !parent && saved.find(x => x.id === id), mine = openFolder.n = (openFolder.n || 0) + 1;
+  if (parent && !fresh) history.pushState({ v: 'folder' }, '');
+  show('library'); if (!fresh) scrollTo(0, 0);
   $('up').style.visibility = parent ? 'visible' : 'hidden';
-  if (parent) { history.pushState({ v: 'folder' }, ''); folder = { parent, id, name: '', folders: [], chapters: [] }; }
-  const mine = openFolder.n = (openFolder.n || 0) + 1;
+  const use = (f, busy) => {
+    if (mark) { if (!mark.name) { mark.name = f.name; save('folders', saved); } f.name = mark.name; opened = id; save('opened', id); }
+    folder = { ...f, parent, busy }; if (!$('library').hidden) drawLibrary(); else if (R) showEnd();
+  };
+  if (kept) { use(kept, fresh); if (!fresh) return; }
+  else { folder = { id, name: '', parent, folders: [], chapters: [], busy: true }; $('title').textContent = 'Loading…'; $('rows').replaceChildren(); $('cont').hidden = $('jump').hidden = $('refresh').hidden = true; }
   const t0 = Date.now(); let doing = '';
   const clock = setInterval(() => { if (mine === openFolder.n && !$('library').hidden) $('libMsg').textContent = `${doing} (${Math.round((Date.now() - t0) / 1000)}s)`; }, 250);
-  try { const f = await listFolder(id, m => doing = m).finally(() => clearInterval(clock)); if (mine !== openFolder.n) return; const mark = !parent && saved.find(x => x.id === id);
-    if (mark) { if (!mark.name) { mark.name = f.name; save('folders', saved); } f.name = mark.name; opened = id; save('opened', id); }
-    folder = { ...f, parent }; drawLibrary(); }
-  catch (e) {
+  try {
+    // Until the list is complete, chapters show up as they arrive and can be opened already.
+    const f = await listFolder(id, m => doing = m, f => { if (mine === openFolder.n && !kept) use(f, true); }).finally(() => clearInterval(clock));
     if (mine !== openFolder.n) return;
-    if (parent) { $('title').textContent = "Couldn't open that folder"; $('libMsg').textContent = e.message; }
+    if (!f.whole && kept) { const have = new Set(f.chapters.map(c => c.id)); f.chapters = sortItems([...f.chapters, ...kept.chapters.filter(c => !have.has(c.id))]).chapters; }
+    save('list.' + id, f); use(f, false);
+  } catch (e) {
+    if (mine !== openFolder.n) return;
+    if (folder.chapters.length) { folder.busy = false; if (!$('library').hidden) { drawLibrary(); $('libMsg').textContent = e.message; } }
+    else if (parent) { $('title').textContent = "Couldn't open that folder"; $('libMsg').textContent = e.message; }
     else openSetup(e.message);
   }
 }
+$('refresh').onclick = () => openFolder(folder.id, folder.parent, true);
+$('jump').onsubmit = e => {
+  e.preventDefault();
+  const want = parseFloat($('chap').value), c = folder.chapters.find(c => parseFloat((label(c).match(/\d+(\.\d+)?/) || [])[0]) === want);
+  if (!c) return toast(folder.busy ? 'Not in the list yet' : 'No chapter with that number');
+  $('chap').value = ''; $('chap').blur(); enter(c);
+};
 function openSetup(err = '') {
   show('setup'); scrollTo(0, 0); edit(null); $('gkey').value = '';
   const needKey = !key || /\bkey\b/i.test(err);
@@ -324,7 +354,7 @@ $('change').onclick = () => openSetup();
 $('up').onclick = () => history.back();
 addEventListener('popstate', () => {
   if (!$('reader').hidden) { leave(); show('library'); drawLibrary(); scrollTo(0, libY); }
-  else if (folder?.parent) { openFolder.n++; folder = folder.parent; show('library'); drawLibrary(); }
+  else if (folder?.parent) { openFolder.n++; folder = { ...folder.parent, busy: false }; show('library'); drawLibrary(); }
 });
 
 // ---------- reader ----------
@@ -332,14 +362,18 @@ addEventListener('popstate', () => {
 const TILE = 640;
 let R = null, W = 0, lock = null;
 
-const enter = i => { libY = scrollY; history.pushState({ v: 'reader' }, ''); show('reader'); start(i, prog[folder.chapters[i].id] || 0);
+const nextOf = f => folder.chapters[folder.chapters.findIndex(c => c.id === f.id) + 1];
+const prevOf = f => folder.chapters[folder.chapters.findIndex(c => c.id === f.id) - 1];
+const enter = c => { libY = scrollY; history.pushState({ v: 'reader' }, ''); show('reader');
+  if (folder.id !== 'local') { const path = []; for (let f = folder; f; f = f.parent) path.unshift(f.id); save('at', path); }
+  start(c, prog[c.id] || 0);
   if (!load('hint', 0)) { save('hint', 1); toast('Double-tap for controls'); } };
-function start(i, frac = 0) {
+function start(file, frac = 0) {
   leave();
   if (frac > .985) frac = 0;
   W = Math.floor(Math.min(document.documentElement.clientWidth, 820)); $('strip').style.width = W + 'px';
-  R = { list: folder.chapters, fid: folder.id, secs: [], cur: null, frac, ac: new AbortController() };
-  $('end').hidden = true; scrollTo(0, 0); add(i); awake();
+  R = { fid: folder.id, secs: [], cur: null, frac, ac: new AbortController() };
+  $('end').hidden = true; scrollTo(0, 0); add(file); awake();
 }
 function leave() {
   if (!R) return;
@@ -351,11 +385,11 @@ const awake = async () => { try { lock = await navigator.wakeLock.request('scree
 document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); else if (R) awake(); });
 addEventListener('pagehide', () => persist());
 
-function add(i) {
-  const s = { i, file: R.list[i], pages: [], doc: null, ready: false, el: document.createElement('section'), body: document.createElement('div') };
+function add(file) {
+  const s = { file, pages: [], doc: null, ready: false, el: document.createElement('section'), body: document.createElement('div') };
   const n = document.createElement('div'); n.className = 'name'; n.textContent = label(s.file);
   s.el.className = 'chap'; s.el.append(n, s.body); $('strip').append(s.el); R.secs.push(s);
-  R.cur ??= s; $('now').textContent = label(R.cur.file);
+  R.cur ??= s; $('end').hidden = true; $('now').textContent = label(R.cur.file);
   build(s);
 }
 async function build(s) {
@@ -377,8 +411,7 @@ async function build(s) {
     s.pages = pages; for (const p of pages) p.el.className = 'page';
     measure(s); s.body.replaceChildren(...pages.map(p => p.el)); s.ready = true;
     if (s === R.secs[0] && R.frac) { scrollTo(0, s.body.offsetTop + R.frac * s.height); R.frac = 0; }
-    if (s.i === R.list.length - 1) $('end').hidden = false;
-    tick();
+    showEnd(); persist(); tick();
   } catch (e) {
     if (R !== run) return;
     s.failed = true; msg.textContent = e.name === 'InvalidPDFException' ? "This file isn't a readable PDF." : e.message; track.remove();
@@ -432,8 +465,7 @@ function update() {
       }
     }
   }
-  const tail = R.secs.at(-1);
-  if (tail.ready && tail.i + 1 < R.list.length && tail.top + tail.height - (y + vh) < 5 * vh) add(tail.i + 1);
+  if (pulls && !atEnd(80)) setPulls(0);
   const at = R.secs.indexOf(R.cur);
   R.secs.forEach((s, n) => { if (s.doc && s.ready && Math.abs(n - at) > 1 && !s.pages.some(p => p.tiles.size) && !busy) { s.pages.forEach(drop); s.doc.destroy(); s.doc = null; } });
   if ($('foot').classList.contains('on') && document.activeElement !== $('seek')) $('seek').value = where() * 1000;
@@ -484,12 +516,41 @@ async function paint(p, t, run) {
 }
 
 // ---------- position ----------
-const where = () => { const s = R?.cur; if (!s?.ready) return 0; return Math.max(0, Math.min(1, (scrollY - s.body.offsetTop) / Math.max(1, s.height - innerHeight * (s.i === R.list.length - 1 ? 1 : 0)))); };
+const isTail = s => s === R.secs.at(-1);
+// where: 0..1 through the chapter, for the slider. spot: exact scroll position, for coming back to it.
+const where = () => { const s = R?.cur; if (!s?.ready) return 0; return Math.max(0, Math.min(1, (scrollY - s.body.offsetTop) / Math.max(1, s.height - (isTail(s) ? innerHeight : 0)))); };
+const spot = () => Math.max(0, Math.min(.98, (scrollY - R.cur.body.offsetTop) / R.cur.height));
 function persist() {
   if (!R?.cur?.ready) return;
-  prog[R.cur.file.id] = +where().toFixed(4); last[R.fid] = R.cur.file.id; save('prog', prog); save('last', last);
+  prog[R.cur.file.id] = where() > .995 ? 1 : +spot().toFixed(5); last[R.fid] = R.cur.file.id; save('prog', prog); save('last', last);
 }
-const finish = (from, to) => { if (from && from.i < to.i) prog[from.file.id] = 1; };
+const finish = (from, to) => { if (from && R.secs.indexOf(from) < R.secs.indexOf(to)) prog[from.file.id] = 1; };
+
+// ---------- next chapter: scroll three more times past the end ----------
+const PULLS = 3; let pulls = 0, wheelAt = 0, wheelSum = 0, touch = null;
+const atEnd = (slack = 4) => scrollY + innerHeight >= document.documentElement.scrollHeight - slack;
+const setPulls = n => { pulls = n; [...$('pips').children].forEach((e, i) => e.classList.toggle('on', i < n)); };
+function showEnd() {
+  const tail = R.secs.at(-1); if (!tail?.ready) return;
+  const nx = nextOf(tail.file); setPulls(0); $('end').hidden = false; $('pips').hidden = !nx;
+  $('endMsg').textContent = nx ? `End of ${label(tail.file)}. Keep scrolling for ${label(nx)}.` : "That's the last chapter in this folder.";
+  $('endGo').textContent = nx ? 'Next chapter' : 'All chapters';
+}
+function goNext() {
+  const tail = R?.secs.at(-1), nx = tail?.ready && nextOf(tail.file); if (!nx) return;
+  setPulls(0); prog[tail.file.id] = 1; save('prog', prog);
+  add(nx); scrollTo(0, R.secs.at(-1).el.offsetTop);
+}
+function pull() { if (!R?.secs.at(-1)?.ready || $('end').hidden || !nextOf(R.secs.at(-1).file)) return; setPulls(pulls + 1); if (pulls >= PULLS) goNext(); }
+$('endGo').onclick = () => R && nextOf(R.secs.at(-1).file) ? goNext() : history.back();
+addEventListener('touchstart', e => touch = R && atEnd() && e.touches.length === 1 ? e.touches[0].clientY : null, { passive: true });
+addEventListener('touchend', e => { if (touch !== null && touch - e.changedTouches[0].clientY > 30) pull(); touch = null; }, { passive: true });
+addEventListener('wheel', e => {   // one push of a wheel or trackpad counts once, however many events it sends
+  const gap = e.timeStamp - wheelAt; wheelAt = e.timeStamp;
+  if (!R || e.deltaY <= 0 || !atEnd()) { wheelSum = 0; return; }
+  wheelSum += e.deltaY; if (gap > 180 || wheelSum > 1500) { wheelSum = 0; pull(); }
+}, { passive: true });
+addEventListener('keydown', e => { if (R && !e.repeat && [' ', 'ArrowDown', 'PageDown', 'End'].includes(e.key) && !e.target.closest('button,input') && atEnd()) pull(); });
 addEventListener('scroll', () => { if (R) { tick(); if (!seeking) panels(false); } }, { passive: true });
 let vw = innerWidth;
 addEventListener('resize', () => {
@@ -504,7 +565,7 @@ addEventListener('resize', () => {
 
 // ---------- controls: single taps do nothing, a double-tap toggles ----------
 let tap = { t: 0, x: 0, y: 0 }, seeking = false;
-const panels = on => { $('head').classList.toggle('on', on); $('foot').classList.toggle('on', on); if (on && R) { $('seek').value = where() * 1000; $('prev').disabled = !R.cur.i; $('next').disabled = R.cur.i + 1 >= R.list.length; for (const b of ['prev', 'next']) $(b).style.opacity = $(b).disabled ? .4 : 1; } };
+const panels = on => { $('head').classList.toggle('on', on); $('foot').classList.toggle('on', on); if (on && R) { $('seek').value = where() * 1000; $('prev').disabled = !prevOf(R.cur.file); $('next').disabled = !nextOf(R.cur.file); for (const b of ['prev', 'next']) $(b).style.opacity = $(b).disabled ? .4 : 1; } };
 $('reader').addEventListener('click', e => {
   if (e.target.closest('button')) return;
   const n = { t: e.timeStamp, x: e.clientX, y: e.clientY };
@@ -512,18 +573,23 @@ $('reader').addEventListener('click', e => {
   tap = n;
 });
 addEventListener('keydown', e => { if (R && e.key === 'Escape') panels(!$('head').classList.contains('on')); });
-$('close').onclick = $('endBack').onclick = () => history.back();
-$('prev').onclick = () => { panels(false); start(R.cur.i - 1); };
-$('next').onclick = () => { panels(false); const n = R.cur.i + 1; prog[R.cur.file.id] = 1; R.cur.ready = false; start(n); };
-$('seek').oninput = e => { const s = R?.cur; if (!s?.ready) return; seeking = true; scrollTo(0, s.body.offsetTop + e.target.value / 1000 * (s.height - (s.i === R.list.length - 1 ? innerHeight : 1))); };
+$('close').onclick = () => history.back();
+$('prev').onclick = () => { panels(false); start(prevOf(R.cur.file)); };
+$('next').onclick = () => { panels(false); const n = nextOf(R.cur.file); prog[R.cur.file.id] = 1; R.cur.ready = false; start(n); };
+$('seek').oninput = e => { const s = R?.cur; if (!s?.ready) return; seeking = true; scrollTo(0, s.body.offsetTop + e.target.value / 1000 * (s.height - (isTail(s) ? innerHeight : 1))); };
 $('seek').onchange = () => { $('seek').blur(); setTimeout(() => seeking = false, 150); };
 const trimText = () => { $('trim').textContent = 'Trim: ' + (trimOn ? 'on' : 'off'); $('trim').setAttribute('aria-pressed', trimOn); };
-$('trim').onclick = () => { trimOn = !trimOn; save('trim', trimOn); trimText(); panels(false); const f = where(); start(R.cur.i, f); };
+$('trim').onclick = () => { trimOn = !trimOn; save('trim', trimOn); trimText(); panels(false); const f = R.cur.ready ? spot() : 0; start(R.cur.file, f); };
 function toast(m) { $('toast').textContent = m; $('toast').hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => $('toast').hidden = true, 2600); }
 
 trimText();
 save('key', key); save('folders', saved); try { localStorage.removeItem('longstrip.cfg'); } catch {}
-if (key && saved.some(f => f.id === opened)) openFolder(opened); else openSetup();
+const at = load('at', null);
+if (!key || !saved.some(f => f.id === opened)) openSetup();
+else if (at?.[0] === opened && at.every(id => load('list.' + id, null))) {   // straight back to the page you stopped on
+  at.forEach((id, i) => openFolder(id, i ? folder : null));
+  const c = resumeAt(); if (c) enter(c);
+} else openFolder(opened);
 }
 </script>
 </body>
