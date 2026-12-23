@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Longstrip</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Longstrip">
+<meta name="theme-color" content="#1a1018">
+<meta name="referrer" content="strict-origin-when-cross-origin">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Black+Han+Sans&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#1a1018;--panel:#2a1b27;--line:#46303f;--ink:#fbeff4;--soft:#c3a9b8;--hot:#ff5d73;--hotink:#2b0009;
+  --t:env(safe-area-inset-top,0px);--b:env(safe-area-inset-bottom,0px);--l:env(safe-area-inset-left,0px);--r:env(safe-area-inset-right,0px)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 -apple-system,system-ui,"Segoe UI",sans-serif;overflow-x:clip}
+body.reading{background:#000}
+[hidden]{display:none!important}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+h1{font:400 44px/1.05 "Black Han Sans",-apple-system,sans-serif;margin:0;overflow-wrap:anywhere}
+.btn{min-height:50px;border:0;border-radius:12px;background:var(--hot);color:var(--hotink);font-weight:700;padding:12px 18px;width:100%}
+.btn.quiet{background:none;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--line)}
+.err{color:#ffb3bd;margin:0}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+
+/* setup + library */
+.wrap{max-width:560px;margin:0 auto;padding:calc(var(--t) + 28px) calc(var(--r) + 20px) calc(var(--b) + 40px) calc(var(--l) + 20px)}
+#setup form{display:grid;gap:18px;margin:24px 0 14px}
+#setup p{color:var(--soft);margin:10px 0 0}
+label{display:grid;gap:6px;font-weight:600}
+input[type=text],input[type=password]{width:100%;min-height:50px;border:1.5px solid var(--line);border-radius:12px;background:var(--panel);padding:0 14px;font-weight:400}
+details{margin-top:24px;border-top:1px solid var(--line);padding-top:14px}
+summary{font-weight:600;min-height:44px;display:flex;align-items:center;cursor:pointer}
+details ol{margin:0;padding-left:22px;color:var(--soft)}details li{margin:6px 0}
+details a{color:var(--hot)}
+.top{display:flex;justify-content:space-between;align-items:center;margin:0 -10px 10px}
+.top button{background:none;border:0;min-height:44px;padding:0 10px;color:var(--soft)}
+#cont{margin:20px 0 10px;text-align:left}
+#cont small{display:block;font-weight:500}
+#rows{list-style:none;margin:14px 0 0;padding:0}
+#rows button{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;width:100%;min-height:58px;text-align:left;background:none;border:0;border-bottom:1px solid var(--line);padding:10px 0;overflow-wrap:anywhere}
+#rows .meta{color:var(--soft);font-size:14px}
+#rows .done{color:var(--soft)}
+#rows .bar{grid-column:1/-1;height:3px;background:var(--line);border-radius:2px}
+#rows .bar i{display:block;height:100%;background:var(--hot);border-radius:2px}
+
+/* reader */
+#reader{touch-action:manipulation;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;min-height:100vh;min-height:100lvh}
+#strip{margin:0 auto;overflow:hidden}
+.name{height:64px;display:grid;place-items:center;color:#8d8088;font-size:14px;padding:0 20px;text-align:center}
+.chap:first-child .name{height:calc(var(--t) + 40px);align-items:end;padding-bottom:10px}
+.page{position:relative;overflow:hidden;background:#0b090a}
+.page canvas{position:absolute;left:0;display:block}
+.wait{min-height:60vh;display:grid;place-content:center;gap:14px;text-align:center;padding:24px;color:var(--soft)}
+.wait .track{width:180px;height:4px;border-radius:2px;background:#333;overflow:hidden;margin:auto}
+.wait .track i{display:block;height:100%;width:0;background:var(--hot)}
+#end{padding:48px 24px calc(var(--b) + 64px);text-align:center;color:var(--soft)}
+#end .btn{max-width:280px;margin-top:14px}
+.panel{position:fixed;left:0;right:0;z-index:5;background:var(--bg);transition:transform .18s ease-out,visibility .18s;visibility:hidden}
+.panel.on{transform:none!important;visibility:visible}
+#head{top:0;transform:translateY(-100%);padding:calc(var(--t) + 4px) 8px 4px;display:flex;align-items:center;gap:6px}
+#head b{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:center}
+#head button{background:none;border:0;min-height:44px;padding:0 10px;color:var(--hot);font-weight:600}
+#foot{bottom:0;transform:translateY(100%);padding:10px 18px calc(var(--b) + 12px);display:grid;gap:8px}
+#foot div{display:flex;gap:10px}
+#foot input{width:100%;height:44px;margin:0;accent-color:var(--hot)}
+#toast{position:fixed;z-index:6;left:50%;bottom:calc(var(--b) + 40px);transform:translateX(-50%);background:var(--ink);color:#1a1018;font-weight:600;padding:10px 18px;border-radius:999px;white-space:nowrap;pointer-events:none}
+</style>
+</head>
+<body>
+
+<main id="setup" class="wrap" hidden>
+  <h1>Longstrip</h1>
+  <p>Reads a Drive folder of PDFs as one continuous strip.</p>
+  <form id="form">
+    <label for="link">Drive folder link
+      <input id="link" type="text" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://drive.google.com/drive/folders/…"></label>
+    <label for="gkey">Google API key
+      <input id="gkey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Starts with AIza"></label>
+    <p class="err" id="setupErr" role="alert" hidden></p>
+    <button class="btn" id="go">Open folder</button>
+  </form>
+  <button class="btn quiet" id="pick" type="button">Open PDFs from this phone</button>
+  <input id="files" type="file" accept="application/pdf,.pdf" multiple hidden>
+  <details>
+    <summary>How to get a key (free, once)</summary>
+    <ol>
+      <li>Open <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud Console</a> and create a project.</li>
+      <li><a href="https://console.cloud.google.com/apis/library/drive.googleapis.com" target="_blank" rel="noopener">Enable the Google Drive API</a> for it.</li>
+      <li>Under <a href="https://console.cloud.google.com/apis/credentials" target="_blank" rel="noopener">Credentials</a>, choose Create credentials, then API key.</li>
+      <li>Restrict the key to the Google Drive API, then paste it above.</li>
+    </ol>
+    <p>The folder must be shared as "Anyone with the link". The key and link are saved only in this browser.</p>
+  </details>
+</main>
+
+<main id="library" class="wrap" hidden>
+  <div class="top"><button id="up" type="button">Back</button><button id="change" type="button">Change folder</button></div>
+  <h1 id="title"></h1>
+  <button class="btn" id="cont" type="button" hidden></button>
+  <p id="libMsg" role="status"></p>
+  <ul id="rows"></ul>
+</main>
+
+<div id="reader" hidden>
+  <div id="strip"></div>
+  <div id="end" hidden><div>That's the last chapter in this folder.</div><button class="btn quiet" id="endBack" type="button">All chapters</button></div>
+</div>
+<div class="panel" id="head"><button id="close" type="button">Chapters</button><b id="now"></b><button id="trim" type="button" aria-pressed="false">Trim: off</button></div>
+<div class="panel" id="foot">
+  <input id="seek" type="range" min="0" max="1000" value="0" aria-label="Position in chapter">
+  <div><button class="btn quiet" id="prev" type="button">Previous</button><button class="btn" id="next" type="button">Next</button></div>
+</div>
+<div id="toast" role="status" hidden></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const API = 'https://www.googleapis.com/drive/v3/files';
+const FOLDER = 'application/vnd.google-apps.folder', SHORTCUT = 'application/vnd.google-apps.shortcut';
+if (window.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+history.scrollRestoration = 'manual';
+
+// ---------- saved state ----------
+const load = (k, d) => { try { return JSON.parse(localStorage.getItem('longstrip.' + k)) ?? d; } catch { return d; } };
+const save = (k, v) => { try { localStorage.setItem('longstrip.' + k, JSON.stringify(v)); } catch {} };
+let cfg = load('cfg', null);
+let prog = load('prog', {});      // file id -> fraction read
+let last = load('last', {});      // folder id -> last file id
+let trimOn = load('trim', false);
+
+// ---------- Google Drive ----------
+const folderId = s => (s.match(/folders\/([\w-]{10,})/) || s.match(/[?&]id=([\w-]{10,})/) || s.trim().match(/^([\w-]{15,})$/) || [])[1];
+
+async function call(url, opts) {
+  let r;
+  try { r = await fetch(url, opts); }
+  catch (e) { if (e.name === 'AbortError') throw e; throw Error("Couldn't reach Google Drive. Check your connection. If you opened this file from a preview, open it in Safari instead."); }
+  if (r.ok) return r;
+  let msg = '', reason = '';
+  try { const j = (await r.json()).error; msg = j.message || ''; reason = JSON.stringify(j); } catch {}
+  if (/API key not valid|API_KEY_INVALID/i.test(reason)) throw Error("Google didn't accept that API key. Check that it was copied in full.");
+  if (/accessNotConfigured|SERVICE_DISABLED/i.test(reason)) throw Error("The Google Drive API isn't turned on for this key's project yet. Enable it, wait a minute, then try again.");
+  if (/REFERRER|referer/i.test(reason)) throw Error("This key is restricted to a different website address.");
+  if (/quota|rateLimit/i.test(reason)) throw Error("Google is limiting downloads right now. Try again in a while.");
+  if (r.status === 404) throw Error('Not found. The folder or file has to be shared as "Anyone with the link".');
+  throw Error(msg || 'Google Drive returned error ' + r.status + '.');
+}
+async function listFolder(id) {
+  const key = encodeURIComponent(cfg.key), all = 'supportsAllDrives=true&key=' + key;
+  const { name } = await (await call(`${API}/${id}?fields=name&${all}`)).json();
+  const out = []; let page = '';
+  do {
+    const q = encodeURIComponent(`'${id}' in parents and trashed = false`);
+    const j = await (await call(`${API}?q=${q}&pageSize=1000&includeItemsFromAllDrives=true&fields=nextPageToken,files(id,name,mimeType,size,shortcutDetails)&${all}${page && '&pageToken=' + encodeURIComponent(page)}`)).json();
+    out.push(...j.files); page = j.nextPageToken || '';
+  } while (page);
+  const items = out.map(f => f.mimeType === SHORTCUT && f.shortcutDetails ? { ...f, id: f.shortcutDetails.targetId, mimeType: f.shortcutDetails.targetMimeType } : f);
+  return { id, name, ...sortItems(items) };
+}
+const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+const sortItems = items => {
+  items.sort((a, b) => byName.compare(a.name, b.name));
+  return { folders: items.filter(f => f.mimeType === FOLDER), chapters: items.filter(f => f.mimeType === 'application/pdf' || /\.pdf$/i.test(f.name)) };
+};
+const label = f => f.name.replace(/\.pdf$/i, '');
+
+async function getBytes(file, onProgress, signal) {
+  if (file.blob) return file.blob.arrayBuffer();
+  const ck = 'https://longstrip.invalid/' + file.id;
+  let store = null;
+  try { store = await caches.open('longstrip'); const hit = await store.match(ck); if (hit) return hit.arrayBuffer(); } catch {}
+  const r = await call(`${API}/${file.id}?alt=media&supportsAllDrives=true&key=${encodeURIComponent(cfg.key)}`, { signal });
+  const total = +file.size || 0, parts = []; let got = 0;
+  const rd = r.body.getReader();
+  for (;;) { const { done, value } = await rd.read(); if (done) break; parts.push(value); got += value.length; if (total) onProgress(Math.min(1, got / total)); }
+  const blob = new Blob(parts, { type: 'application/pdf' });
+  if (store) try { await store.put(ck, new Response(blob)); const ks = await store.keys(); for (const k of ks.slice(0, Math.max(0, ks.length - 15))) await store.delete(k); } catch {}
+  return blob.arrayBuffer();
+}
+
+// ---------- screens ----------
+let folder = null, libY = 0;
+const show = id => {
+  for (const s of ['setup', 'library', 'reader']) $(s).hidden = s !== id;
+  document.body.classList.toggle('reading', id === 'reader');
+  if (id !== 'reader') panels(false);
+};
+function drawLibrary() {
+  const { name, folders, chapters, id, parent } = folder;
+  $('title').textContent = name;
+  $('up').style.visibility = parent ? 'visible' : 'hidden';
+  $('libMsg').textContent = folders.length + chapters.length ? '' : 'No PDFs found in this folder.';
+  const i = chapters.findIndex(c => c.id === last[id]);
+  $('cont').hidden = i < 0;
+  if (i >= 0) {
+    const fin = (prog[chapters[i].id] || 0) > .985 && chapters[i + 1], c = fin || chapters[i];
+    const s = document.createElement('small'); s.textContent = fin ? 'Up next' : 'Continue';
+    $('cont').replaceChildren(s, label(c)); $('cont').onclick = () => enter(chapters.indexOf(c));
+  }
+  $('rows').replaceChildren(...folders.map(f => row(f.name, 'Folder', () => openFolder(f.id, folder))),
+    ...chapters.map((c, n) => { const p = prog[c.id] || 0; return row(label(c), p > .985 ? 'Read' : c.size ? (c.size / 1048576).toFixed(1) + ' MB' : '', () => enter(n), p); }));
+}
+function row(text, meta, fn, p = 0) {
+  const li = document.createElement('li'), b = document.createElement('button'), t = document.createElement('span'), m = document.createElement('span');
+  t.textContent = text; m.textContent = meta; m.className = 'meta'; b.type = 'button'; b.onclick = fn; b.append(t, m);
+  if (p > .985) t.className = 'done';
+  else if (p > .01) { const bar = document.createElement('span'), i = document.createElement('i'); bar.className = 'bar'; i.style.width = p * 100 + '%'; bar.append(i); b.append(bar); }
+  li.append(b); return li;
+}
+async function openFolder(id, parent = null) {
+  show('library'); scrollTo(0, 0);
+  $('title').textContent = parent ? 'Opening…' : 'Loading…'; $('rows').replaceChildren(); $('cont').hidden = true; $('libMsg').textContent = '';
+  $('up').style.visibility = parent ? 'visible' : 'hidden';
+  if (parent) { history.pushState({ v: 'folder' }, ''); folder = { parent, id, name: '', folders: [], chapters: [] }; }
+  const mine = openFolder.n = (openFolder.n || 0) + 1;
+  try { const f = await listFolder(id); if (mine !== openFolder.n) return; folder = { ...f, parent }; drawLibrary(); return true; }
+  catch (e) {
+    if (mine !== openFolder.n) return;
+    if (parent) { $('title').textContent = "Couldn't open that folder"; $('libMsg').textContent = e.message; }
+    else openSetup(e.message);
+  }
+}
+function openSetup(err = '') {
+  show('setup'); $('link').value = cfg?.link || ''; $('gkey').value = cfg?.key || '';
+  $('setupErr').textContent = err; $('setupErr').hidden = !err;
+}
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  const link = $('link').value.trim(), key = $('gkey').value.trim(), id = folderId(link);
+  if (!id) return openErr("That doesn't look like a Drive folder link.");
+  if (!key) return openErr('Add an API key, or open PDFs from this phone instead.');
+  cfg = { link, key, id };
+  if (await openFolder(id)) save('cfg', cfg);
+};
+const openErr = m => { $('setupErr').textContent = m; $('setupErr').hidden = false; };
+$('pick').onclick = () => $('files').click();
+$('files').onchange = e => {
+  const items = [...e.target.files].map(b => ({ id: 'local:' + b.name + ':' + b.size, name: b.name, size: b.size, mimeType: 'application/pdf', blob: b }));
+  e.target.value = '';
+  if (!items.length) return;
+  openFolder.n = (openFolder.n || 0) + 1;
+  folder = { id: 'local', name: 'On this phone', parent: null, ...sortItems(items) }; show('library'); scrollTo(0, 0); drawLibrary();
+};
+$('change').onclick = () => openSetup();
+$('up').onclick = () => history.back();
+addEventListener('popstate', () => {
+  if (!$('reader').hidden) { leave(); show('library'); drawLibrary(); scrollTo(0, libY); }
+  else if (folder?.parent) { openFolder.n++; folder = folder.parent; show('library'); drawLibrary(); }
+});
+
+// ---------- reader ----------
+// Every page and tile height is a whole CSS pixel, so no hairline can appear between them.
+const TILE = 640;
+let R = null, W = 0, lock = null;
+
+const enter = i => { libY = scrollY; history.pushState({ v: 'reader' }, ''); show('reader'); start(i, prog[folder.chapters[i].id] || 0);
+  if (!load('hint', 0)) { save('hint', 1); toast('Double-tap for controls'); } };
+function start(i, frac = 0) {
+  leave();
+  if (frac > .985) frac = 0;
+  W = Math.floor(Math.min(document.documentElement.clientWidth, 820)); $('strip').style.width = W + 'px';
+  R = { list: folder.chapters, fid: folder.id, secs: [], cur: null, frac, ac: new AbortController() };
+  $('end').hidden = true; scrollTo(0, 0); add(i); awake();
+}
+function leave() {
+  if (!R) return;
+  persist(); const old = R; R = null; old.ac.abort();
+  for (const s of old.secs) { for (const p of s.pages) drop(p); s.doc?.destroy(); }
+  $('strip').replaceChildren(); try { lock?.release(); } catch {} lock = null;
+}
+const awake = async () => { try { lock = await navigator.wakeLock.request('screen'); if (!R) lock.release(); } catch {} };
+document.addEventListener('visibilitychange', () => { if (document.hidden) persist(); else if (R) awake(); });
+addEventListener('pagehide', () => persist());
+
+function add(i) {
+  const s = { i, file: R.list[i], pages: [], doc: null, ready: false, el: document.createElement('section'), body: document.createElement('div') };
+  const n = document.createElement('div'); n.className = 'name'; n.textContent = label(s.file);
+  s.el.className = 'chap'; s.el.append(n, s.body); $('strip').append(s.el); R.secs.push(s);
+  R.cur ??= s; $('now').textContent = label(R.cur.file);
+  build(s);
+}
+async function build(s) {
+  const run = R, box = document.createElement('div'); box.className = 'wait';
+  const msg = document.createElement('div'), track = document.createElement('div'), fill = document.createElement('i');
+  msg.textContent = 'Loading ' + label(s.file); track.className = 'track'; track.append(fill); box.append(msg, track); s.body.replaceChildren(box);
+  s.failed = false;
+  try {
+    await openDoc(s, run, f => fill.style.width = f * 100 + '%');
+    if (R !== run) return;
+    const n = s.doc.numPages, pages = [];
+    for (let k = 1; k <= n; k++) {
+      const proxy = await s.doc.getPage(k), v = proxy.getViewport({ scale: 1 });
+      const crop = trimOn ? await margins(proxy, v) : [0, 0, 1, 1];
+      if (R !== run) return;
+      pages.push({ s, k, w: v.width, h0: v.height, crop, tiles: new Map(), el: document.createElement('div') });
+      if (trimOn) { msg.textContent = `Trimming page ${k} of ${n}`; fill.style.width = k / n * 100 + '%'; }
+    }
+    s.pages = pages; for (const p of pages) p.el.className = 'page';
+    measure(s); s.body.replaceChildren(...pages.map(p => p.el)); s.ready = true;
+    if (s === R.secs[0] && R.frac) { scrollTo(0, s.body.offsetTop + R.frac * s.height); R.frac = 0; }
+    if (s.i === R.list.length - 1) $('end').hidden = false;
+    tick();
+  } catch (e) {
+    if (R !== run) return;
+    s.failed = true; msg.textContent = e.name === 'InvalidPDFException' ? "This file isn't a readable PDF." : e.message; track.remove();
+    const b = document.createElement('button'); b.className = 'btn'; b.textContent = 'Try again'; b.onclick = () => build(s); box.append(b);
+  }
+}
+async function openDoc(s, run, onProgress = () => {}) {
+  if (!window.pdfjsLib) throw Error("The PDF engine didn't load. Check your connection and reopen the page.");
+  const data = await getBytes(s.file, onProgress, run.ac.signal);
+  if (R !== run) return;
+  const doc = await pdfjsLib.getDocument({ data, isEvalSupported: false, isOffscreenCanvasSupported: false }).promise;
+  if (R !== run) return doc.destroy();
+  s.doc = doc;
+}
+function measure(s) {
+  s.height = 0;
+  for (const p of s.pages) {
+    const [x0, y0, x1, y1] = p.crop;
+    p.top = s.height; p.h = Math.max(1, Math.round(W * p.h0 * (y1 - y0) / (p.w * (x1 - x0)))); s.height += p.h; p.el.style.height = p.h + 'px';
+  }
+}
+// Finds blank white margins on a small copy of the page, at most 15% from each side.
+async function margins(proxy, v) {
+  const c = document.createElement('canvas'), w = c.width = 200, h = c.height = Math.min(4000, Math.max(1, Math.round(200 * v.height / v.width)));
+  const x = c.getContext('2d', { willReadFrequently: true });
+  await proxy.render({ canvasContext: x, viewport: v, transform: [w / v.width, 0, 0, h / v.height, 0, 0] }).promise;
+  const d = x.getImageData(0, 0, w, h).data; c.width = c.height = 0;
+  const white = i => d[i] > 247 && d[i + 1] > 247 && d[i + 2] > 247;
+  const rowW = y => { for (let q = 0; q < w; q++) if (!white((y * w + q) * 4)) return false; return true; };
+  const colW = q => { for (let y = 0; y < h; y++) if (!white((y * w + q) * 4)) return false; return true; };
+  const edge = (n, test, at) => { let k = 0; while (k < n * .15 && test(at(k))) k++; return k ? (k + 1) / n : 0; };
+  return [edge(w, colW, k => k), edge(h, rowW, k => k), 1 - edge(w, colW, k => w - 1 - k), 1 - edge(h, rowW, k => h - 1 - k)];
+}
+
+// Draws only what is near the screen and frees the rest, to stay inside Safari's canvas memory limit.
+let queued = false, busy = false;
+const tick = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; update(); }); } };
+function update() {
+  if (!R) return;
+  const y = scrollY, vh = innerHeight, mid = y + vh / 2;
+  for (const s of R.secs) {
+    s.top = s.body.offsetTop;
+    if (!s.ready) continue;
+    if (s.el.offsetTop <= mid && R.cur !== s && s.top + s.height > mid) { finish(R.cur, s); R.cur = s; $('now').textContent = label(s.file); }
+    for (const p of s.pages) {
+      const top = s.top + p.top;
+      if (top > y + 5 * vh || top + p.h < y - 3 * vh) { if (p.tiles.size || p.proxy) drop(p); continue; }
+      for (let t = 0; t * TILE < p.h; t++) {
+        const a = top + t * TILE, b = Math.min(a + TILE, top + p.h), have = p.tiles.get(t);
+        if (have && (a > y + 5 * vh || b < y - 3 * vh)) { free(have); p.tiles.delete(t); }
+      }
+    }
+  }
+  const tail = R.secs.at(-1);
+  if (tail.ready && tail.i + 1 < R.list.length && tail.top + tail.height - (y + vh) < 5 * vh) add(tail.i + 1);
+  const at = R.secs.indexOf(R.cur);
+  R.secs.forEach((s, n) => { if (s.doc && s.ready && Math.abs(n - at) > 1 && !s.pages.some(p => p.tiles.size) && !busy) { s.pages.forEach(drop); s.doc.destroy(); s.doc = null; } });
+  if ($('foot').classList.contains('on') && document.activeElement !== $('seek')) $('seek').value = where() * 1000;
+  clearTimeout(update.t); update.t = setTimeout(persist, 400);
+  pump();
+}
+const free = c => { c.width = c.height = 0; c.remove(); };
+const drop = p => { for (const c of p.tiles.values()) free(c); p.tiles.clear(); if (p.proxy) { try { p.proxy.cleanup(); } catch {} p.proxy = null; } };
+function nearest() {
+  const y = scrollY, vh = innerHeight; let best = null, dist = Infinity;
+  for (const s of R.secs) if (s.ready && !s.broken) for (const p of s.pages) {
+    const top = s.top + p.top;
+    if (top > y + 3.5 * vh || top + p.h < y - 1.5 * vh) continue;
+    for (let t = 0; t * TILE < p.h; t++) {
+      if (p.tiles.has(t)) continue;
+      const a = top + t * TILE, b = Math.min(a + TILE, top + p.h);
+      const d = b < y ? (y - b) * 2 : a > y + vh ? a - y - vh : 0;
+      if (d < 3.5 * vh && d < dist) { dist = d; best = { p, t }; }
+    }
+  }
+  return best;
+}
+async function pump() {
+  if (busy) return; busy = true;
+  try {
+    for (let job; R && (job = nearest());) {
+      const run = R, { p, t } = job, s = p.s;
+      try {
+        if (!s.doc) await openDoc(s, run);
+        if (R !== run) continue;
+        p.proxy ||= await s.doc.getPage(p.k);
+        await paint(p, t, run);
+      } catch (e) { if (R === run) { s.broken = true; toast("Part of this chapter couldn't be drawn"); console.error(e); } }
+    }
+  } finally { busy = false; }
+}
+async function paint(p, t, run) {
+  const dpr = Math.min(3, Math.max(1, devicePixelRatio || 1)), h = Math.min(TILE, p.h - t * TILE), w0 = W;
+  const c = document.createElement('canvas'); c.width = Math.round(W * dpr); c.height = Math.round(h * dpr);
+  c.style.cssText = `top:${t * TILE}px;width:${W}px;height:${h}px`;
+  const [x0, y0, x1, y1] = p.crop, fw = c.width + 2, fh = Math.round(p.h * dpr) + 2;   // 1px overscan hides soft page edges
+  const sx = fw / (p.w * (x1 - x0)), sy = fh / (p.h0 * (y1 - y0));
+  const v = p.proxy.getViewport({ scale: 1 });
+  await p.proxy.render({ canvasContext: c.getContext('2d', { alpha: false }), viewport: v,
+    transform: [sx, 0, 0, sy, -1 - x0 * p.w * sx, -1 - y0 * p.h0 * sy - Math.round(t * TILE * dpr)] }).promise;
+  if (R !== run || w0 !== W || p.tiles.has(t)) return free(c);
+  p.tiles.set(t, c); p.el.append(c);
+}
+
+// ---------- position ----------
+const where = () => { const s = R?.cur; if (!s?.ready) return 0; return Math.max(0, Math.min(1, (scrollY - s.body.offsetTop) / Math.max(1, s.height - innerHeight * (s.i === R.list.length - 1 ? 1 : 0)))); };
+function persist() {
+  if (!R?.cur?.ready) return;
+  prog[R.cur.file.id] = +where().toFixed(4); last[R.fid] = R.cur.file.id; save('prog', prog); save('last', last);
+}
+const finish = (from, to) => { if (from && from.i < to.i) prog[from.file.id] = 1; };
+addEventListener('scroll', () => { if (R) { tick(); if (!seeking) panels(false); } }, { passive: true });
+let vw = innerWidth;
+addEventListener('resize', () => {
+  if (innerWidth === vw) return tick(); vw = innerWidth;
+  if (!R) return;
+  const cur = R.cur, f = cur.ready ? (scrollY - cur.body.offsetTop) / cur.height : 0;
+  W = Math.floor(Math.min(document.documentElement.clientWidth, 820)); $('strip').style.width = W + 'px';
+  for (const s of R.secs) if (s.ready) { s.pages.forEach(drop); measure(s); }
+  if (cur.ready) scrollTo(0, cur.body.offsetTop + f * cur.height);
+  tick();
+});
+
+// ---------- controls: single taps do nothing, a double-tap toggles ----------
+let tap = { t: 0, x: 0, y: 0 }, seeking = false;
+const panels = on => { $('head').classList.toggle('on', on); $('foot').classList.toggle('on', on); if (on && R) { $('seek').value = where() * 1000; $('prev').disabled = !R.cur.i; $('next').disabled = R.cur.i + 1 >= R.list.length; for (const b of ['prev', 'next']) $(b).style.opacity = $(b).disabled ? .4 : 1; } };
+$('reader').addEventListener('click', e => {
+  if (e.target.closest('button')) return;
+  const n = { t: e.timeStamp, x: e.clientX, y: e.clientY };
+  if (n.t - tap.t < 350 && Math.hypot(n.x - tap.x, n.y - tap.y) < 48) { panels(!$('head').classList.contains('on')); n.t = 0; }
+  tap = n;
+});
+addEventListener('keydown', e => { if (R && e.key === 'Escape') panels(!$('head').classList.contains('on')); });
+$('close').onclick = $('endBack').onclick = () => history.back();
+$('prev').onclick = () => { panels(false); start(R.cur.i - 1); };
+$('next').onclick = () => { panels(false); const n = R.cur.i + 1; prog[R.cur.file.id] = 1; R.cur.ready = false; start(n); };
+$('seek').oninput = e => { const s = R?.cur; if (!s?.ready) return; seeking = true; scrollTo(0, s.body.offsetTop + e.target.value / 1000 * (s.height - (s.i === R.list.length - 1 ? innerHeight : 1))); };
+$('seek').onchange = () => { $('seek').blur(); setTimeout(() => seeking = false, 150); };
+const trimText = () => { $('trim').textContent = 'Trim: ' + (trimOn ? 'on' : 'off'); $('trim').setAttribute('aria-pressed', trimOn); };
+$('trim').onclick = () => { trimOn = !trimOn; save('trim', trimOn); trimText(); panels(false); const f = where(); start(R.cur.i, f); };
+function toast(m) { $('toast').textContent = m; $('toast').hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => $('toast').hidden = true, 2600); }
+
+trimText();
+if (cfg?.id && cfg.key) openFolder(cfg.id); else openSetup();
+}
+</script>
+</body>
+</html>
