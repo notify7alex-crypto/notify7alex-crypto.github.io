@@ -124,7 +124,7 @@ details a{color:var(--hot)}
     </ol>
     <p>The folder must be shared as "Anyone with the link". Your key and folders are saved only in this browser.</p>
   </details>
-  <p>Version 9</p>
+  <p>Version 10</p>
 </main>
 
 <main id="library" class="wrap" hidden>
@@ -190,29 +190,70 @@ async function call(url, opts) {
   throw Error(msg || 'Google Drive returned error ' + r.status + '.');
 }
 const json = async url => within(20, (await call(url)).json(), STALL);
-async function listFolder(id, step = () => {}, part = () => {}) {
-  const all = 'supportsAllDrives=true&key=' + encodeURIComponent(key);
+const FIELDS = 'fields=nextPageToken,files(id,name,mimeType,size,shortcutDetails)&pageSize=1000';
+const SHARED = '&supportsAllDrives=true&includeItemsFromAllDrives=true';
+const ask = (q, extra = '', page = '') => json(`${API}?q=${encodeURIComponent(q)}&${FIELDS}${extra}&key=${encodeURIComponent(key)}${page && '&pageToken=' + encodeURIComponent(page)}`);
+const digits = f => { const n = label(f); return (n.match(/(?:ch(?:apter)?|ep(?:isode)?)\D{0,3}(\d+(?:\.\d+)?)/i) || n.match(/(\d+(?:\.\d+)?)(?!.*\d)/) || [])[1]; };
+const num = f => { const d = digits(f); return d === undefined ? NaN : parseFloat(d); };
+const isPdf = f => f.mimeType === 'application/pdf' || /\.pdf$/i.test(f.name);
+// How this folder writes its numbers: "007" gives 3, "7" gives 1.
+const padOf = files => { const d = files.map(digits).filter(Boolean).map(x => x.split('.')[0]); return d.some(x => x.length > 1 && x[0] === '0') ? Math.max(...d.map(x => x.length)) : 1; };
+
+// Looks chapters up by number, which works even when Google lists the folder in scraps.
+async function byNumber(id, nums, pad, extra = SHARED) {
+  const q = `'${id}' in parents and trashed = false and (${nums.map(n => `name contains '${String(n).padStart(pad, '0')}'`).join(' or ')})`, out = [];
+  let page = '';
+  for (let k = 0; k < 6; k++) { const j = await ask(q, extra, page); out.push(...j.files || []); page = j.nextPageToken || ''; if (!page || nums.every(n => out.some(f => num(f) === n))) break; }
+  return out;
+}
+async function listFolder(id, step = () => {}, part = () => {}, kept = []) {
   step('Asking Google Drive for the folder');
-  const { name } = await json(`${API}/${id}?fields=name&${all}`);
-  const q = encodeURIComponent(`'${id}' in parents and trashed = false`), found = new Map(), seen = new Set(), t0 = Date.now();
-  let page = '', empty = 0;
-  // Google can keep handing out "next page" tokens, so stop on a repeat, on three pages with nothing new, or after 45 seconds.
-  do {
-    step(`Listing chapters: ${found.size} found, page ${seen.size + 1}`);
-    seen.add(page);
-    const j = await json(`${API}?q=${q}&pageSize=1000&includeItemsFromAllDrives=true&fields=nextPageToken,files(id,name,mimeType,size,shortcutDetails)&${all}${page && '&pageToken=' + encodeURIComponent(page)}`);
-    const before = found.size; for (const f of j.files || []) found.set(f.id, f);
-    empty = found.size === before ? empty + 1 : 0; page = j.nextPageToken || '';
-    if (page && !empty) part({ id, name, ...shape(found) });
-  } while (page && !seen.has(page) && empty < 3 && Date.now() - t0 < 45000);
-  if (!found.size && page) throw Error('Google Drive answered but never sent the file list for this folder.');
-  return { id, name, whole: !page, ...shape(found) };
+  const { name } = await json(`${API}/${id}?fields=name&supportsAllDrives=true&key=${encodeURIComponent(key)}`);
+  const found = new Map(kept.map(f => [f.id, f])), t0 = Date.now(), late = () => Date.now() - t0 > 45000;
+  let stop = false, whole = false, settled = false, lanesDone = false, first = null;
+  const take = files => { const n = found.size; for (const f of files || []) found.set(f.id, f); step(`Finding chapters: ${found.size} so far`); if (found.size > n) part({ id, name, whole: false, ...shape(found) }); return found.size > n; };
+  const q = `'${id}' in parents and trashed = false`;
+  // Three ways of asking for the whole folder. The first to reach the end settles it.
+  const lane = async extra => {
+    const mine = new Set(), seen = new Set(); let page = '', dry = 0;
+    try {
+      do { seen.add(page); const j = await ask(q, extra, page); if (stop) return; for (const f of j.files || []) mine.add(f.id); dry = take(j.files) ? 0 : dry + 1; page = j.nextPageToken || ''; }
+      while (page && !seen.has(page) && dry < 25 && !stop && !late());
+      if (!page && mine.size && mine.size >= found.size) whole = stop = true;
+    } catch (e) { first ||= e; }
+  };
+  const numbers = () => [...found.values()].filter(isPdf).map(num).filter(n => n >= 0 && n < 5000);
+  const missing = () => { const have = new Set(numbers().map(Math.floor)), out = []; if (have.size) for (let n = Math.min(1, ...have); n <= Math.max(...have); n++) if (!have.has(n)) out.push(n); return out; };
+  // Meanwhile, fill the gaps from chapter 1 up, then check past the highest number.
+  const gaps = async () => {
+    while (!stop && !late() && !lanesDone && numbers().length < 1) await new Promise(r => setTimeout(r, 150));
+    if (numbers().length < 1) return;
+    const tried = new Set();
+    try {
+      while (!stop && !late()) {
+        const top = Math.max(...numbers()), next = missing().filter(n => !tried.has(n));
+        if (!tried.has(0)) next.unshift(0);
+        if (!next.length) for (let n = Math.floor(top) + 1; n <= top + 12; n++) if (!tried.has(n)) next.push(n);
+        if (!next.length) { settled = true; break; }
+        const sets = []; for (let k = 0; k < 4 && next.length; k++) sets.push(next.splice(0, 12));
+        sets.flat().forEach(n => tried.add(n));
+        const pad = padOf([...found.values()].filter(isPdf));
+        await Promise.all(sets.map(async x => take(await byNumber(id, x, pad))));
+      }
+    } catch (e) { first ||= e; }
+  };
+  const lanes = Promise.all([lane('&orderBy=name_natural'), lane(''), lane(SHARED)]).then(() => lanesDone = true);
+  await Promise.race([Promise.all([lanes, gaps()]), new Promise(r => { const t = setInterval(() => { if (stop || late()) { clearInterval(t); r(); } }, 100); })]);
+  stop = true;
+  if (!found.size && first) throw first;
+  const gone = missing();
+  return { id, name, whole: whole || settled || (numbers().length > 0 && !gone.length), gone: whole ? [] : gone.slice(0, 400), ...shape(found) };
 }
 const shape = found => sortItems([...found.values()].map(({ id, name, mimeType, size, shortcutDetails: d }) => mimeType === SHORTCUT && d ? { id: d.targetId, name, size, mimeType: d.targetMimeType } : { id, name, size, mimeType }));
 const byName = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
 const sortItems = items => {
   items.sort((a, b) => byName.compare(a.name, b.name));
-  return { folders: items.filter(f => f.mimeType === FOLDER), chapters: items.filter(f => f.mimeType === 'application/pdf' || /\.pdf$/i.test(f.name)) };
+  return { folders: items.filter(f => f.mimeType === FOLDER), chapters: items.filter(isPdf) };
 };
 const label = f => f.name.replace(/\.pdf$/i, '');
 
@@ -237,6 +278,8 @@ const show = id => {
   document.body.classList.toggle('reading', id === 'reader');
   if (id !== 'reader') panels(false);
 };
+const missingText = gone => { if (!gone?.length) return ''; const g = gone.map(n => +n), runs = []; for (const n of g) { const l = runs.at(-1); if (l && l[1] === n - 1) l[1] = n; else runs.push([n, n]); }
+  return 'Not found yet: ' + runs.slice(0, 5).map(([a, b]) => a === b ? a : a + '–' + b).join(', ') + (runs.length > 5 ? ' and more' : '') + '.'; };
 // The last chapter read, or the one after it if that one was finished.
 function resumeAt() {
   const c = folder.chapters, i = c.findIndex(x => x.id === last[folder.id]);
@@ -246,7 +289,7 @@ function drawLibrary() {
   const { name, folders, chapters, id, parent } = folder;
   $('title').textContent = name;
   $('up').style.visibility = parent ? 'visible' : 'hidden';
-  if (!folder.busy) $('libMsg').textContent = !(folders.length + chapters.length) ? 'No PDFs found in this folder.' : folder.whole === false ? "Google didn't send the whole list, so some chapters may be missing." : '';
+  if (!folder.busy) $('libMsg').textContent = !(folders.length + chapters.length) ? 'No PDFs found in this folder.' : missingText(folder.gone);
   const i = chapters.findIndex(c => c.id === last[id]);
   $('cont').hidden = i < 0;
   if (i >= 0) {
@@ -273,15 +316,16 @@ async function openFolder(id, parent = null, fresh = false) {
   $('up').style.visibility = parent ? 'visible' : 'hidden';
   const use = (f, busy) => {
     if (mark) { if (!mark.name) { mark.name = f.name; save('folders', saved); } f.name = mark.name; opened = id; save('opened', id); }
-    folder = { ...f, parent, busy }; if (!$('library').hidden) drawLibrary(); else if (R) showEnd();
+    folder = { ...f, parent, busy }; if (!$('library').hidden) drawLibrary(); else if (R && !pulls) showEnd();
   };
-  if (kept) { use(kept, fresh); if (!fresh) return; }
+  const partial = kept && !kept.whole;   // an unfinished list keeps filling in by itself
+  if (kept) { use(kept, fresh || partial); if (!fresh && !partial) return; }
   else { folder = { id, name: '', parent, folders: [], chapters: [], busy: true }; $('title').textContent = 'Loading…'; $('rows').replaceChildren(); $('cont').hidden = $('jump').hidden = $('refresh').hidden = true; }
   const t0 = Date.now(); let doing = '';
   const clock = setInterval(() => { if (mine === openFolder.n && !$('library').hidden) $('libMsg').textContent = `${doing} (${Math.round((Date.now() - t0) / 1000)}s)`; }, 250);
   try {
     // Until the list is complete, chapters show up as they arrive and can be opened already.
-    const f = await listFolder(id, m => doing = m, f => { if (mine === openFolder.n && !kept) use(f, true); }).finally(() => clearInterval(clock));
+    const f = await listFolder(id, m => doing = m, f => { if (mine === openFolder.n && (!kept || partial)) use(f, true); }, partial ? [...kept.folders, ...kept.chapters] : []).finally(() => clearInterval(clock));
     if (mine !== openFolder.n) return;
     if (!f.whole && kept) { const have = new Set(f.chapters.map(c => c.id)); f.chapters = sortItems([...f.chapters, ...kept.chapters.filter(c => !have.has(c.id))]).chapters; }
     save('list.' + id, f); use(f, false);
@@ -293,11 +337,21 @@ async function openFolder(id, parent = null, fresh = false) {
   }
 }
 $('refresh').onclick = () => openFolder(folder.id, folder.parent, true);
-$('jump').onsubmit = e => {
+// Fetches one chapter by its number, for when the list doesn't have it yet.
+async function lookup(n) {
+  const f = folder, have = f.chapters.find(c => num(c) === n); if (have || f.id === 'local') return have;
+  const got = shape(new Map((await byNumber(f.id, [n], padOf(f.chapters))).map(x => [x.id, x]))).chapters.find(c => num(c) === n);
+  if (got && folder.id === f.id && !folder.chapters.some(c => c.id === got.id)) folder.chapters = sortItems([...folder.chapters, got]).chapters;
+  return got;
+}
+$('jump').onsubmit = async e => {
   e.preventDefault();
-  const want = parseFloat($('chap').value), c = folder.chapters.find(c => parseFloat((label(c).match(/\d+(\.\d+)?/) || [])[0]) === want);
-  if (!c) return toast(folder.busy ? 'Not in the list yet' : 'No chapter with that number');
-  $('chap').value = ''; $('chap').blur(); enter(c);
+  const want = parseFloat($('chap').value); if (!(want >= 0)) return;
+  const id = folder.id; let c = folder.chapters.find(c => num(c) === want);
+  if (!c && id !== 'local') { toast('Looking for chapter ' + want + '…'); try { c = await lookup(want); } catch (x) { return toast(x.message); } }
+  if (folder.id !== id || $('library').hidden) return;
+  if (!c) return toast('No chapter with that number');
+  $('toast').hidden = true; $('chap').value = ''; $('chap').blur(); enter(c);
 };
 function openSetup(err = '') {
   show('setup'); scrollTo(0, 0); edit(null); $('gkey').value = '';
@@ -532,7 +586,10 @@ const atEnd = (slack = 4) => scrollY + innerHeight >= document.documentElement.s
 const setPulls = n => { pulls = n; [...$('pips').children].forEach((e, i) => e.classList.toggle('on', i < n)); };
 function showEnd() {
   const tail = R.secs.at(-1); if (!tail?.ready) return;
-  const nx = nextOf(tail.file); setPulls(0); $('end').hidden = false; $('pips').hidden = !nx;
+  const nx = nextOf(tail.file), at = num(tail.file); setPulls(0);
+  // Never skip ahead over chapters the list is still missing.
+  if (!tail.asked && !isNaN(at) && !folder.whole && !(num(nx || {name: ''}) - at <= 1)) { tail.asked = true; lookup(Math.floor(at) + 1).catch(() => {}).then(() => { if (R && isTail(tail) && !pulls) showEnd(); }); }
+  $('end').hidden = false; $('pips').hidden = !nx;
   $('endMsg').textContent = nx ? `End of ${label(tail.file)}. Keep scrolling for ${label(nx)}.` : "That's the last chapter in this folder.";
   $('endGo').textContent = nx ? 'Next chapter' : 'All chapters';
 }
